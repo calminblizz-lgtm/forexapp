@@ -1,4 +1,4 @@
-"""Fixed summary screen plus the live predictor, options data, noise filter and backups."""
+"""Gold and USDJPY: fixed summary screen, predictor, options data, noise filter and backups."""
 import threading
 
 import keeper
@@ -10,6 +10,21 @@ import noise
 import options
 import predict
 import server
+
+ALLOWED = ('XAUUSD', 'USDJPY')
+
+
+def allowed(sym):
+    return any(pair in sym for pair in ALLOWED)
+
+
+# only these two get live ticks and options data
+monitor.SYMBOLS[:] = ['frxXAUUSD', 'frxUSDJPY']
+for name in list(monitor.TICKS):
+    if name not in monitor.SYMBOLS:
+        del monitor.TICKS[name]
+for name in ('EURUSD', 'GBPUSD'):
+    options.MAP.pop(name, None)
 
 plain_view = monitor.symbol_view
 plain_signal = server.signal
@@ -56,7 +71,10 @@ def do_GET(self):
 
 
 def signal(sym):
-    """Evolved strategies: paper trades still close as before; noisy entries are cancelled."""
+    """Other charts are ignored; noisy entries are cancelled."""
+    if not allowed(sym):
+        server.SPREAD.pop(sym, None)
+        return 'NONE'
     out = plain_signal(sym)
     if out != 'NONE' and noise.check(sym)[0]:
         s = server.load(sym)
@@ -67,7 +85,9 @@ def signal(sym):
 
 
 def trade(sym, spread):
-    return 'NONE' if noise.check(sym)[0] else plain_trade(sym, spread)
+    if not allowed(sym) or noise.check(sym)[0]:
+        return 'NONE'
+    return plain_trade(sym, spread)
 
 
 plain_get = server.Handler.do_GET

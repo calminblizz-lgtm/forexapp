@@ -1,11 +1,11 @@
-"""Fetches Yahoo Finance candles and feeds them to the engine (learning and paper trades only)."""
+"""Fetches Yahoo Finance USDJPY candles (learning and paper trades only). Gold comes from MT5."""
 import json
 import os
 import time
 import urllib.request
 
 HOME = os.path.dirname(os.path.abspath(__file__))
-PAIRS = {'EURUSD': 0.00015, 'GBPUSD': 0.0002, 'USDJPY': 0.02}  # assumed spreads
+PAIRS = {'USDJPY': 0.02}  # assumed spread
 URL = 'https://query1.finance.yahoo.com/v8/finance/chart/{}=X?interval=5m&range={}'
 
 

@@ -1,69 +1,61 @@
-"""GLD options from Alpaca (free indicative feed) as a proxy for gold.
+"""GLD options from MarketData.app (free plan: delayed) as a proxy for gold.
 
-Put your Alpaca paper API key on line 1 and the secret on line 2 of ~/.forexapp_alpaca
+Put your API token in ~/.forexapp_marketdata
 Run this file on its own to test the connection.
 """
-import datetime
 import json
 import os
 import time
-import urllib.parse
 import urllib.request
 
-KEY_FILE = os.path.expanduser('~/.forexapp_alpaca')
-DATA_URL = 'https://data.alpaca.markets'
-TRADE_URL = 'https://paper-api.alpaca.markets'
+TOKEN_FILE = os.path.expanduser('~/.forexapp_marketdata')
+CACHE = os.path.expanduser('~/.forexapp_gold.json')
+# about 30 days to expiry, strikes nearest the price; each contract costs one credit
+URL = 'https://api.marketdata.app/v1/options/chain/GLD/?dte=30&strikeLimit=40'
 MAP = {'XAU': ('GLD', 1)}
 DATA = {}
 ERRORS = {}
 
 
-def get(url, params):
-    if not os.path.exists(KEY_FILE):
-        raise RuntimeError('add your Alpaca keys to ~/.forexapp_alpaca')
-    with open(KEY_FILE) as fh:
-        key, secret = fh.read().split()[:2]
-    req = urllib.request.Request(url + '?' + urllib.parse.urlencode(params),
-                                 headers={'APCA-API-KEY-ID': key, 'APCA-API-SECRET-KEY': secret})
+def download():
+    """At most once a day; the saved copy is reused after restarts."""
+    if os.path.exists(CACHE) and time.time() - os.path.getmtime(CACHE) < 86400:
+        with open(CACHE) as fh:
+            return json.load(fh)
+    if not os.path.exists(TOKEN_FILE):
+        raise RuntimeError('add your token to ~/.forexapp_marketdata')
+    with open(TOKEN_FILE) as fh:
+        token = fh.read().strip()
+    req = urllib.request.Request(URL, headers={'Authorization': 'Bearer ' + token, 'User-Agent': 'forexapp/1.0'})
     with urllib.request.urlopen(req, timeout=30) as res:
-        return json.load(res)
+        d = json.load(res)
+    if d.get('s') != 'ok':
+        raise RuntimeError(d.get('errmsg') or 'no option data returned')
+    with open(CACHE, 'w') as fh:
+        json.dump(d, fh)
+    return d
 
 
-def pages(url, params):
-    while True:
-        d = get(url, params)
-        yield d
-        if not d.get('next_page_token'):
-            return
-        params = dict(params, page_token=d['next_page_token'])
-
-
-def read(etf):
-    today = datetime.date.today()
-    span = {'expiration_date_gte': str(today + datetime.timedelta(7)),
-            'expiration_date_lte': str(today + datetime.timedelta(45))}
-    spot = get(f'{DATA_URL}/v2/stocks/{etf}/trades/latest', {'feed': 'iex'})['trade']['p']
-    interest = {}
-    for d in pages(f'{TRADE_URL}/v2/options/contracts', dict(span, underlying_symbols=etf, limit=10000)):
-        for c in d['option_contracts']:
-            interest[c['symbol']] = float(c.get('open_interest') or 0)
-    rows = []
-    for d in pages(f'{DATA_URL}/v1beta1/options/snapshots/{etf}', dict(span, feed='indicative', limit=1000)):
-        for code, snap in d['snapshots'].items():
-            if snap.get('greeks') and snap.get('impliedVolatility'):
-                rows.append(dict(snap['greeks'], iv=snap['impliedVolatility'], side=code[-9],
-                                 oi=interest.get(code, 0)))
+def read():
+    d = download()
+    keys = ('side', 'iv', 'delta', 'gamma', 'theta', 'vega', 'openInterest', 'underlyingPrice')
+    rows = [dict(zip(keys, values)) for values in zip(*(d[k] for k in keys))]
+    rows = [o for o in rows if None not in o.values() and o['iv'] > 0]
+    if not rows:
+        raise RuntimeError('the reply had no IV or Greeks')
+    spot = rows[0]['underlyingPrice']
 
     def iv(side, delta):
         return min((o for o in rows if o['side'] == side), key=lambda o: abs(abs(o['delta']) - delta))['iv']
 
     def total(key):
-        return sum(o[key] * o['oi'] * 100 for o in rows)
+        return sum(o[key] * o['openInterest'] * 100 for o in rows)
 
-    gex = sum(o['gamma'] * o['oi'] * (1 if o['side'] == 'C' else -1) for o in rows) * spot * spot
-    gross = sum(abs(o['delta']) * o['oi'] for o in rows) or 1
-    return {'IV': (iv('C', 0.5) + iv('P', 0.5)) / 2, 'IV skew (25d put-call)': iv('P', 0.25) - iv('C', 0.25),
-            'Gamma exposure': gex, 'Net delta ratio': sum(o['delta'] * o['oi'] for o in rows) / gross,
+    gex = sum(o['gamma'] * o['openInterest'] * (1 if o['side'] == 'call' else -1) for o in rows) * spot * spot
+    gross = sum(abs(o['delta']) * o['openInterest'] for o in rows) or 1
+    return {'IV': (iv('call', 0.5) + iv('put', 0.5)) / 2,
+            'IV skew (25d put-call)': iv('put', 0.25) - iv('call', 0.25),
+            'Gamma exposure': gex, 'Net delta ratio': sum(o['delta'] * o['openInterest'] for o in rows) / gross,
             'Delta': total('delta'), 'Vega': total('vega'), 'Theta': total('theta')}
 
 
@@ -83,19 +75,18 @@ def features(sym):
 
 
 def refresh():
-    for etf, _ in MAP.values():
-        try:
-            DATA[etf] = read(etf)
-            ERRORS.pop(etf, None)
-        except Exception as e:
-            ERRORS[etf] = str(e)
-            DATA.pop(etf, None)
+    try:
+        DATA['GLD'] = read()
+        ERRORS.pop('GLD', None)
+    except Exception as e:
+        ERRORS['GLD'] = str(e)
+        DATA.pop('GLD', None)
 
 
 def run():
     while True:
         refresh()
-        time.sleep(900)
+        time.sleep(3600)
 
 
 if __name__ == '__main__':

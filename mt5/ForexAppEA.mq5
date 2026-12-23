@@ -1,5 +1,6 @@
 #include <Trade/Trade.mqh>
-input string Url = "http://192.168.1.10:8000/candles";
+input string Host = "127.0.0.1";
+input int Port = 8000;
 input string Token = "";
 input bool AllowLive = false;
 input double MaxLot = 0.10;
@@ -12,9 +13,47 @@ bool historySent = false;
 int day = -1;
 double dayEquity = 0;
 
-int OnInit() { trade.SetExpertMagicNumber(Magic); return INIT_SUCCEEDED; }
+int OnInit() { trade.SetExpertMagicNumber(Magic); EventSetTimer(5); return INIT_SUCCEEDED; }
+void OnDeinit(const int reason) { EventKillTimer(); }
+void OnTimer() { Sync(); }
+void OnTick() { Sync(); }
 
-void OnTick()
+bool Post(const string body, string &answer)
+{
+   uchar payload[], packet[], buf[];
+   int len = StringToCharArray(body, payload, 0, WHOLE_ARRAY, CP_UTF8) - 1;
+   string head = "POST /candles HTTP/1.0\r\nHost: " + Host + "\r\nX-Token: " + Token +
+                 "\r\nContent-Length: " + IntegerToString(len) + "\r\n\r\n";
+   int h = StringToCharArray(head, packet, 0, WHOLE_ARRAY, CP_UTF8) - 1;
+   ArrayResize(packet, h + len);
+   ArrayCopy(packet, payload, h, 0, len);
+
+   int s = SocketCreate();
+   if(s == INVALID_HANDLE) return false;
+   if(!SocketConnect(s, Host, Port, 5000) || SocketSend(s, packet, h + len) != h + len)
+   { SocketClose(s); return false; }
+
+   string response = "";
+   uint start = GetTickCount();
+   while(GetTickCount() - start < 15000 && !IsStopped())
+   {
+      uint ready = SocketIsReadable(s);
+      if(ready > 0)
+      {
+         int n = SocketRead(s, buf, ready, 1000);
+         if(n > 0) response += CharArrayToString(buf, 0, n);
+      }
+      else if(!SocketIsConnected(s)) break;
+      else Sleep(20);
+   }
+   SocketClose(s);
+   int split = StringFind(response, "\r\n\r\n");
+   if(split < 0 || StringFind(response, " 200 ") < 0) return false;
+   answer = StringSubstr(response, split + 4);
+   return true;
+}
+
+void Sync()
 {
    MqlDateTime now; TimeToStruct(TimeCurrent(), now);
    if(now.day_of_year != day) { day = now.day_of_year; dayEquity = AccountInfoDouble(ACCOUNT_EQUITY); }
@@ -30,12 +69,11 @@ void OnTick()
       StringAdd(body, StringFormat("%I64d,%.*f,%.*f,%.*f,%.*f,%I64d\n", (long)r[i].time,
                 _Digits, r[i].open, _Digits, r[i].high, _Digits, r[i].low, _Digits, r[i].close, r[i].tick_volume));
 
-   char data[], result[]; string headers;
-   StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
-   int code = WebRequest("POST", Url, "X-Token: " + Token + "\r\n", 10000, data, result, headers);
-   if(code != 200) { Print("Engine not reached: ", code, " ", GetLastError()); return; }
+   string answer;
+   if(!Post(body, answer)) { Print("Engine not reached, error ", GetLastError()); return; }
+   if(!historySent) Print("Sent ", n, " candles to engine");
    lastBar = bar; historySent = true;
-   Execute(CharArrayToString(result));
+   Execute(answer);
 }
 
 void Execute(string signal)

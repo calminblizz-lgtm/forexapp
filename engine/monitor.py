@@ -124,10 +124,13 @@ def do_GET(self):
         return self.reply(403, 'local only')
     if self.path == '/data':
         return self.reply(200, page(), 'text/html')
+    # The page arrives filled in. Without JavaScript it reloads itself; with it, it updates in place.
     self.reply(200, '<meta name=viewport content="width=device-width">'
-               '<body style="font-family:sans-serif;background:#111;color:#eee">Loading...'
-               '<script>async function u(){try{document.body.innerHTML=await(await fetch("/data")).text()}'
-               'catch(e){}setTimeout(u,3000)}u()</script>', 'text/html')
+               '<noscript><meta http-equiv=refresh content=10></noscript>'
+               '<body style="font-family:sans-serif;background:#111;color:#eee">' + page() +
+               '<script>async function u(){try{const r=await fetch("/data");'
+               'if(r.ok)document.body.innerHTML=await r.text()}catch(e){}setTimeout(u,3000)}'
+               'setTimeout(u,3000)</script>', 'text/html')
 
 
 server.Handler.do_GET = do_GET

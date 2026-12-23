@@ -23,6 +23,7 @@ public class MainActivity extends Activity {
         start.setText("Start engine");
         WebView web = new WebView(this);
         web.setWebViewClient(new WebViewClient());
+        web.getSettings().setJavaScriptEnabled(true);
         start.setOnClickListener(v -> {
             startEngine();
             web.postDelayed(() -> web.loadUrl("http://127.0.0.1:8000"), 3000);

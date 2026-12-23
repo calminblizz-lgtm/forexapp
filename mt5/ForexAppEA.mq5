@@ -12,17 +12,18 @@ datetime lastBar = 0;
 bool historySent = false;
 int day = -1;
 double dayEquity = 0;
+uint lastLive = 0;
 
-int OnInit() { trade.SetExpertMagicNumber(Magic); EventSetTimer(5); return INIT_SUCCEEDED; }
+int OnInit() { trade.SetExpertMagicNumber(Magic); EventSetTimer(1); return INIT_SUCCEEDED; }
 void OnDeinit(const int reason) { EventKillTimer(); }
-void OnTimer() { Sync(); }
-void OnTick() { Sync(); }
+void OnTimer() { Sync(); Live(); }
+void OnTick() { Sync(); Live(); }
 
-bool Post(const string body, string &answer)
+bool Post(const string path, const string body, string &answer)
 {
    uchar payload[], packet[], buf[];
    int len = StringToCharArray(body, payload, 0, WHOLE_ARRAY, CP_UTF8) - 1;
-   string head = "POST /candles HTTP/1.0\r\nHost: " + Host + "\r\nX-Token: " + Token +
+   string head = "POST " + path + " HTTP/1.0\r\nHost: " + Host + "\r\nX-Token: " + Token +
                  "\r\nContent-Length: " + IntegerToString(len) + "\r\n\r\n";
    int h = StringToCharArray(head, packet, 0, WHOLE_ARRAY, CP_UTF8) - 1;
    ArrayResize(packet, h + len);
@@ -53,6 +54,21 @@ bool Post(const string body, string &answer)
    return true;
 }
 
+// the candle still forming, about once a second
+void Live()
+{
+   if(!historySent || GetTickCount() - lastLive < 1000) return;
+   lastLive = GetTickCount();
+   MqlRates r[];
+   if(CopyRates(_Symbol, _Period, 0, 1, r) != 1) return;
+   string body = _Symbol + "," + IntegerToString(PeriodSeconds()) + "\n" +
+      StringFormat("%I64d,%.*f,%.*f,%.*f,%.*f,%I64d,%.*f,%.*f", (long)r[0].time,
+                   _Digits, r[0].open, _Digits, r[0].high, _Digits, r[0].low, _Digits, r[0].close, r[0].tick_volume,
+                   _Digits, SymbolInfoDouble(_Symbol, SYMBOL_BID), _Digits, SymbolInfoDouble(_Symbol, SYMBOL_ASK));
+   string answer;
+   if(Post("/live", body, answer)) Execute(answer);
+}
+
 void Sync()
 {
    MqlDateTime now; TimeToStruct(TimeCurrent(), now);
@@ -70,7 +86,7 @@ void Sync()
                 _Digits, r[i].open, _Digits, r[i].high, _Digits, r[i].low, _Digits, r[i].close, r[i].tick_volume));
 
    string answer;
-   if(!Post(body, answer)) { Print("Engine not reached, error ", GetLastError()); return; }
+   if(!Post("/candles", body, answer)) { Print("Engine not reached, error ", GetLastError()); return; }
    if(!historySent) Print("Sent ", n, " candles to engine");
    lastBar = bar; historySent = true;
    Execute(answer);

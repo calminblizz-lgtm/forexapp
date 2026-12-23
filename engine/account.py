@@ -20,8 +20,8 @@ THOUGHT = {}  # sym: (time, opinion, stop distance)
 
 def load():
     a = server.load('account')
-    for key, value in (('balance', START), ('open', {}), ('pending', {}), ('history', []), ('last', {})):
-        a.setdefault(key, value)
+    if 'balance' not in a:  # first run: server.load gives a chart's empty state, not an account
+        a = {'balance': START, 'open': {}, 'pending': {}, 'history': [], 'last': {}}
     return a
 
 
@@ -52,8 +52,7 @@ def tick(sym, spread):
     if p:
         price = bid if p['side'] > 0 else ask
         if (price - p['sl']) * p['side'] <= 0 or (price - p['tp']) * p['side'] >= 0:
-            r = (price - p['entry']) * p['side'] / p['dist']
-            money = p['risk'] * r
+            money = p['risk'] * (price - p['entry']) * p['side'] / p['dist']
             a['balance'] += money
             a['history'] = (a['history'] + [dict(p, sym=sym, exit=price, money=money, closed=time.time())])[-500:]
             del a['open'][sym]

@@ -14,7 +14,7 @@ int day = -1;
 double dayEquity = 0;
 uint lastLive = 0;
 
-int OnInit() { trade.SetExpertMagicNumber(Magic); EventSetTimer(1); return INIT_SUCCEEDED; }
+int OnInit() { trade.SetExpertMagicNumber(Magic); EventSetMillisecondTimer(200); return INIT_SUCCEEDED; }
 void OnDeinit(const int reason) { EventKillTimer(); }
 void OnTimer() { Sync(); Live(); }
 void OnTick() { Sync(); Live(); }
@@ -45,7 +45,7 @@ bool Post(const string path, const string body, string &answer)
          if(n > 0) response += CharArrayToString(buf, 0, n);
       }
       else if(!SocketIsConnected(s)) break;
-      else Sleep(20);
+      else Sleep(5);
    }
    SocketClose(s);
    int split = StringFind(response, "\r\n\r\n");
@@ -54,10 +54,10 @@ bool Post(const string path, const string body, string &answer)
    return true;
 }
 
-// the candle still forming, about once a second
+// the candle still forming, on each price change, at most 5 times a second
 void Live()
 {
-   if(!historySent || GetTickCount() - lastLive < 1000) return;
+   if(!historySent || GetTickCount() - lastLive < 200) return;
    lastLive = GetTickCount();
    MqlRates r[];
    if(CopyRates(_Symbol, _Period, 0, 1, r) != 1) return;

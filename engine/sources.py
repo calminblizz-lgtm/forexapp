@@ -17,7 +17,8 @@ def fetch(pair, span):
     rows = []
     for t, o, h, l, c, v in zip(data['timestamp'], q['open'], q['high'], q['low'], q['close'], q['volume']):
         if None not in (o, h, l, c) and t + 300 <= time.time():  # closed candles only
-            rows.append(f'{t},{o},{h},{l},{c},{v or 0}')
+            # FX has no volume here; 1 gives equal weighting instead of dividing by zero
+            rows.append(f'{t},{o},{h},{l},{c},{v or 1}')
     return rows
 
 

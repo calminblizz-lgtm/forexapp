@@ -1,7 +1,6 @@
-"""Separate screens showing each part of the engine at work. Starts the whole engine."""
+"""Separate colourful screens showing each part of the engine at work. Starts the whole engine."""
 import html
 import inspect
-import math
 import threading
 import time
 
@@ -15,8 +14,36 @@ import options
 import predict
 import server
 
-T = monitor.table
-STYLE = 'font-family:sans-serif;background:#111;color:#eee;font-size:13px'
+GREEN, RED, AMBER = '#00e676', '#ff5252', '#ffab40'
+WORDS = {'BUY': GREEN, 'yes': GREEN, 'clean': GREEN, 'running': GREEN,
+         'SELL': RED, 'no': RED, 'STOPPED': RED, 'noisy': AMBER, 'waiting': AMBER}
+CSS = ('<style>body{background:linear-gradient(160deg,#141033,#06222b) fixed;color:#eee}'
+       'h2,h3{color:#ffd740;border-left:6px solid #ff4081;padding-left:8px}h4{color:#40c4ff}'
+       'table{border-collapse:collapse;border:0}td{border:1px solid #3d3a6b;padding:5px}'
+       'tr:first-child td{background:linear-gradient(#7c4dff,#512da8);color:#fff;font-weight:bold}'
+       'tr:nth-child(even) td{background:#1d2547}tr:nth-child(odd) td{background:#132f3d}'
+       'pre{background:#0b0b16;color:#b2ff59;padding:8px;border-radius:8px}'
+       '.b{display:inline-block;margin:3px;padding:8px 12px;border-radius:18px;color:#111!important;'
+       'font-weight:bold;text-decoration:none}</style>')
+STYLE = 'font-family:sans-serif;font-size:13px'
+
+
+def cell(x):
+    text = str(x)
+    colour = WORDS.get(text)
+    if not colour and text[:1] in '+-' and text[1:2].isdigit():
+        colour = GREEN if text[0] == '+' else RED
+    extra = f' style="color:{colour};font-weight:bold"' if colour else ''
+    return f'<td{extra}>{html.escape(text)}</td>'
+
+
+def T(rows):
+    body = ''.join('<tr>' + ''.join(cell(x) for x in r) + '</tr>' for r in rows)
+    return f'<div style="overflow-x:auto"><table>{body}</table></div>'
+
+
+monitor.table = T  # the summary and full workings use the same colours
+
 JOBS = {'learn': (keeper.learn, 'evolves strategies hourly'), 'backup': (keeper.run, 'backs up every 2 min'),
         'ticks': (monitor.deriv, 'receives Deriv ticks'), 'model': (predict.run, 'predicts and learns every 5 s'),
         'options': (options.run, 'reads gold options')}
@@ -27,6 +54,11 @@ EXTRA = (['order flow', 'IV skew', 'IV level', 'gamma sign', 'net delta', 'theta
 def code(*funcs):
     text = '\n'.join(inspect.getsource(f) for f in funcs)
     return f'<h4>How it is calculated (the running code)</h4><pre style="overflow-x:auto">{html.escape(text)}</pre>'
+
+
+def noise_text(sym):
+    with server.LOCK:
+        return noise.check(sym)[1]
 
 
 def per_chart(draw):
@@ -86,7 +118,7 @@ def strategy():
                 f"{st['edge']:.2f}R over {st['trades']} unseen trades</p>") + T([('Rule', 'Level', 'Now', 'Met')] + [
                     (monitor.name(k), ('above ' if up else 'not above ') + f'{v:.3f}', f'{now[k]:.3f}',
                      'yes' if (now[k] > v) == up else 'no') for k, up, v in st['rules']])
-    return per_chart(draw) + code(brain.invent.__globals__.get('plain_invent', brain.invent))
+    return per_chart(draw) + code(monitor.plain_invent)
 
 
 def model():
@@ -104,7 +136,7 @@ def model():
         return (f'<p>z = sum of all {len(x)} (value x weight) = {z:+.3f}<br>chance up = 1 / (1 + e^-z) = '
                 f'{100 * p:.1f}%<br>confident calls correct = {sum(hits)} / {len(hits)} = {100 * rate:.1f}%<br>'
                 f"trading allowed: {'yes' if predict.proven(hits) else 'no'}</p><p>12 biggest inputs</p>") + T(rows)
-    return per_chart(draw) + code(predict.step, predict.proven, predict.risk, predict.trade)
+    return per_chart(draw) + code(predict.step, predict.proven, predict.risk, app.plain_trade)
 
 
 def maths():
@@ -127,22 +159,17 @@ def trades():
         p = s['open']
         now = f"{'BUY' if p['side'] > 0 else 'SELL'}, stop {p['sl']:.5f}, target {p['tp']:.5f}" if p else 'none'
         return (f"<p>Open paper trade: {now}<br>Closed: {len(s['paper'])}, total {sum(s['paper']):.2f}R<br>"
-                f"Last results: {', '.join(f'{r:+.1f}' for r in s['paper'][-20:]) or '-'}<br>"
-                f"Noise: {html.escape(noise.check_locked(sym))}</p>")
+                f"Noise: {html.escape(noise_text(sym))}</p>"
+                + T([('Recent results (R)',)] + [(f'{r:+.1f}',) for r in s['paper'][-10:][::-1]]))
     return per_chart(draw) + code(noise.check, server.risk_percent)
 
 
-def check_locked(sym):
-    with server.LOCK:
-        return noise.check(sym)[1]
-
-
-noise.check_locked = check_locked
 WINDOWS = {'jobs': jobs, 'ticks': ticks, 'candles': candles, 'indicators': indicators, 'strategy': strategy,
            'model': model, 'maths': maths, 'gold': gold, 'trades': trades}
-BAR = ('<p style="line-height:2.2">' + ' | '.join(
-    f'<a style="color:#8cf" href="{u}">{n}</a>' for n, u in [('summary', '/')] + [(k, '/w/' + k) for k in WINDOWS])
-    + '</p>')
+COLOURS = ['#ffd740', '#69f0ae', '#40c4ff', '#ff80ab', '#ffab40', '#b388ff', '#64ffda', '#eeff41', '#ff8a80', '#82b1ff']
+LINKS = [('summary', '/')] + [(k, '/w/' + k) for k in WINDOWS]
+BAR = CSS + '<p>' + ''.join(f'<a class=b style="background:{c}" href="{u}">{n}</a>'
+                            for (n, u), c in zip(LINKS, COLOURS)) + '</p>'
 summary = monitor.page
 monitor.page = lambda: BAR + summary()
 plain_get = server.Handler.do_GET

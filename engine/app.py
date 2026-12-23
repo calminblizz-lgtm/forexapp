@@ -1,13 +1,41 @@
-"""The dashboard plus the live predictor and options data."""
+"""The dashboard plus the live predictor, options data and noise filter."""
 import threading
 
 import monitor
+import noise
 import options
 import predict
 import server
 
 plain_view = monitor.symbol_view
-monitor.symbol_view = lambda sym: plain_view(sym) + predict.view(sym)
+plain_signal = server.signal
+plain_trade = predict.trade
+
+
+def view(sym):
+    with server.LOCK:
+        text = noise.check(sym)[1]
+    return plain_view(sym) + predict.view(sym) + f'<p>Noise filter: {text}</p>'
+
+
+def signal(sym):
+    """Evolved strategies: paper trades still close as before; noisy entries are cancelled."""
+    out = plain_signal(sym)
+    if out != 'NONE' and noise.check(sym)[0]:
+        s = server.load(sym)
+        s['open'] = None
+        server.save(sym, s)
+        return 'NONE'
+    return out
+
+
+def trade(sym, spread):
+    return 'NONE' if noise.check(sym)[0] else plain_trade(sym, spread)
+
+
+monitor.symbol_view = view
+server.signal = signal
+predict.trade = trade
 
 if __name__ == '__main__':
     print('EA token:', server.TOKEN)

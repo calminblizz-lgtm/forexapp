@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
         Intent i = new Intent("com.termux.RUN_COMMAND");
         i.setClassName("com.termux", "com.termux.app.RunCommandService");
         i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/python");
-        i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{HOME + "/forexapp/engine/server.py"});
+        i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{HOME + "/forexapp/engine/start.py"});
         i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);

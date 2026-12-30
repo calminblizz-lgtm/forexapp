@@ -5,6 +5,11 @@ input int Candles = 10000;
 
 void OnStart()
 {
+   if(PeriodSeconds() != 300) { Print("Wrong chart: run this on M5"); return; }
+   string key = Token;
+   StringTrimLeft(key);
+   StringTrimRight(key);
+   if(key == "") { Print("Token is empty: paste the one Termux prints"); return; }
    MqlRates r[];
    int n = CopyRates(_Symbol, _Period, 1, Candles, r);
    if(n <= 0) { Print("No history, error ", GetLastError()); return; }
@@ -14,9 +19,9 @@ void OnStart()
       StringAdd(body, StringFormat("%I64d,%.*f,%.*f,%.*f,%.*f,%I64d\n", (long)r[i].time,
                 _Digits, r[i].open, _Digits, r[i].high, _Digits, r[i].low, _Digits, r[i].close, r[i].tick_volume));
 
-   uchar payload[], packet[], part[];
+   uchar payload[], packet[], part[], buf[];
    int len = StringToCharArray(body, payload, 0, WHOLE_ARRAY, CP_UTF8) - 1;
-   string head = "POST /candles HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Token: " + Token +
+   string head = "POST /candles HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Token: " + key +
                  "\r\nContent-Length: " + IntegerToString(len) + "\r\n\r\n";
    int h = StringToCharArray(head, packet, 0, WHOLE_ARRAY, CP_UTF8) - 1;
    ArrayResize(packet, h + len);
@@ -30,13 +35,25 @@ void OnStart()
       ArrayResize(part, 0);
       ArrayCopy(part, packet, 0, sent, MathMin(32768, total - sent));
       int k = SocketSend(s, part, ArraySize(part));
-      if(k <= 0) { Print("Send failed, error ", GetLastError()); SocketClose(s); return; }
+      if(k <= 0) break;
       sent += k;
    }
-   uchar answer[];
-   int got = SocketRead(s, answer, 1024, 20000);
-   string reply = got > 0 ? CharArrayToString(answer, 0, got) : "";
+
+   string reply = "";
+   uint start = GetTickCount();
+   while(GetTickCount() - start < 30000 && !IsStopped())
+   {
+      uint ready = SocketIsReadable(s);
+      if(ready > 0)
+      {
+         int got = SocketRead(s, buf, ready, 1000);
+         if(got > 0) reply += CharArrayToString(buf, 0, got);
+      }
+      else if(!SocketIsConnected(s)) break;
+      else Sleep(20);
+   }
    SocketClose(s);
    if(StringFind(reply, " 200 ") >= 0) Print("Sent ", n, " candles to the engine");
-   else Print("Engine did not accept them: check the token");
+   else if(StringFind(reply, " 403 ") >= 0) Print("Wrong token: copy it again from Termux");
+   else Print("No clear reply. Sent ", sent, " of ", total, " bytes. Check the count in the app tester");
 }
